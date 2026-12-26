@@ -1,169 +1,272 @@
 package com.krikbuzz.app;
 
-import static com.mongodb.client.model.Accumulators.sum;
-import static com.mongodb.client.model.Aggregates.*;
-import static com.mongodb.client.model.Filters.*;
-import static com.mongodb.client.model.Sorts.*;
-import static com.mongodb.client.model.Updates.*;
-
 import com.krikbuzz.core.Ball;
 import com.krikbuzz.core.MatchService;
 import com.krikbuzz.core.Store;
-import com.mongodb.ErrorCategory;
-import com.mongodb.MongoWriteException;
-import com.mongodb.client.MongoCollection;
-import com.mongodb.client.model.IndexOptions;
-import com.mongodb.client.model.Indexes;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.bson.Document;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
-/** MongoDB version of the Store. Unique indexes do the work of SQL primary keys. */
+/** MongoDB implementation of the Store persistence port. */
 public class MongoStore implements Store {
-    private final MongoCollection<Document> users, balls, predictions, chat, summaries, subscriptions, settings;
+    private final MongoTemplate mongo;
 
-    public MongoStore(MongoTemplate db) {
-        users = db.getCollection("users");
-        balls = db.getCollection("balls");
-        predictions = db.getCollection("predictions");
-        chat = db.getCollection("chat");
-        summaries = db.getCollection("summaries");
-        subscriptions = db.getCollection("push_subscriptions");
-        settings = db.getCollection("settings");
-
-        IndexOptions unique = new IndexOptions().unique(true);
-        users.createIndex(Indexes.ascending("email"), unique);
-        balls.createIndex(Indexes.ascending("matchId", "seq"), unique);
-        balls.createIndex(Indexes.ascending("matchId", "game", "seq"));
-        predictions.createIndex(Indexes.ascending("userId", "matchId", "game", "innings", "over"), unique);
-        predictions.createIndex(Indexes.ascending("matchId", "game", "innings", "over"));
-        chat.createIndex(Indexes.ascending("matchId", "ts"));
-        summaries.createIndex(Indexes.ascending("matchId", "game", "innings"), unique);
+    public MongoStore(MongoTemplate mongo) {
+        this.mongo = mongo;
+        mongo.indexOps("users").ensureIndex(new Index().on("email", Sort.Direction.ASC).unique());
+        mongo.indexOps("predictions").ensureIndex(new Index()
+                .on("userId", Sort.Direction.ASC).on("matchId", Sort.Direction.ASC)
+                .on("game", Sort.Direction.ASC).on("innings", Sort.Direction.ASC)
+                .on("over", Sort.Direction.ASC).unique());
     }
 
-    /** @return false when a unique index rejects the document */
-    private static boolean insert(MongoCollection<Document> c, Document d) {
+    private static <T> T first(List<T> values) {
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    private static long longValue(Document document, String field) {
+        Number value = (Number) document.get(field);
+        return value == null ? 0 : value.longValue();
+    }
+
+    private static int intValue(Document document, String field) {
+        Number value = (Number) document.get(field);
+        return value == null ? 0 : value.intValue();
+    }
+
+    private static Document userDocument(User user) {
+        return new Document("_id", user.id())
+                .append("email", user.email())
+                .append("name", user.name())
+                .append("passwordHash", user.passwordHash())
+                .append("role", user.role());
+    }
+
+    private static User user(Document document) {
+        return new User(document.getString("_id"), document.getString("email"), document.getString("name"),
+                document.getString("passwordHash"), document.getString("role"));
+    }
+
+    private static Document ballDocument(Ball ball) {
+        return new Document("_id", ball.matchId() + ":" + ball.seq())
+                .append("matchId", ball.matchId()).append("seq", ball.seq())
+                .append("game", ball.game()).append("innings", ball.innings())
+                .append("over", ball.over()).append("ball", ball.ball())
+                .append("battingTeam", ball.battingTeam()).append("batter", ball.batter())
+                .append("nonStriker", ball.nonStriker()).append("bowler", ball.bowler())
+                .append("runsBat", ball.runsBat()).append("extras", ball.extras())
+                .append("extraType", ball.extraType()).append("wicketType", ball.wicketType())
+                .append("commentary", ball.commentary()).append("commentarySource", ball.commentarySource())
+                .append("ts", ball.ts());
+    }
+
+    private static Ball ball(Document document) {
+        return new Ball(document.getString("matchId"), longValue(document, "seq"), intValue(document, "game"),
+                intValue(document, "innings"), intValue(document, "over"), intValue(document, "ball"),
+                document.getString("battingTeam"), document.getString("batter"), document.getString("nonStriker"),
+                document.getString("bowler"), intValue(document, "runsBat"), intValue(document, "extras"),
+                document.getString("extraType"), document.getString("wicketType"), document.getString("commentary"),
+                document.getString("commentarySource"), longValue(document, "ts"));
+    }
+
+    @Override
+    public boolean createUser(User user) {
+        if (userByEmail(user.email()) != null) return false;
         try {
-            c.insertOne(d);
+            mongo.insert(userDocument(user), "users");
             return true;
-        } catch (MongoWriteException e) {
-            if (e.getError().getCategory() == ErrorCategory.DUPLICATE_KEY) return false;
-            throw e;
+        } catch (DuplicateKeyException e) {
+            return false;
         }
     }
 
-    @Override public boolean createUser(User u) {
-        return insert(users, new Document("_id", u.id()).append("email", u.email()).append("name", u.name())
-                .append("passwordHash", u.passwordHash()).append("role", u.role()));
-    }
-    private static User user(Document d) {
-        return d == null ? null : new User(d.getString("_id"), d.getString("email"), d.getString("name"),
-                d.getString("passwordHash"), d.getString("role"));
-    }
-    @Override public User userByEmail(String email) { return user(users.find(eq("email", email)).first()); }
-    @Override public User userById(String id) { return user(users.find(eq("_id", id)).first()); }
-
-    @Override public void addBall(Ball b) {
-        balls.insertOne(new Document("matchId", b.matchId()).append("seq", b.seq()).append("game", b.game())
-                .append("innings", b.innings()).append("over", b.over()).append("ball", b.ball())
-                .append("battingTeam", b.battingTeam()).append("batter", b.batter()).append("nonStriker", b.nonStriker())
-                .append("bowler", b.bowler()).append("runsBat", b.runsBat()).append("extras", b.extras())
-                .append("extraType", b.extraType()).append("wicketType", b.wicketType())
-                .append("commentary", b.commentary()).append("commentarySource", b.commentarySource()).append("ts", b.ts()));
-    }
-    private static Ball ball(Document d) {
-        return d == null ? null : new Ball(d.getString("matchId"), d.getLong("seq"), d.getInteger("game"),
-                d.getInteger("innings"), d.getInteger("over"), d.getInteger("ball"), d.getString("battingTeam"),
-                d.getString("batter"), d.getString("nonStriker"), d.getString("bowler"), d.getInteger("runsBat"),
-                d.getInteger("extras"), d.getString("extraType"), d.getString("wicketType"),
-                d.getString("commentary"), d.getString("commentarySource"), d.getLong("ts"));
-    }
-    @Override public void setCommentary(String matchId, long seq, String text, String source) {
-        balls.updateOne(and(eq("matchId", matchId), eq("seq", seq)),
-                combine(set("commentary", text), set("commentarySource", source)));
-    }
-    @Override public List<Ball> ballsSince(String matchId, long since, int limit) {
-        return balls.find(and(eq("matchId", matchId), gt("seq", since))).sort(ascending("seq")).limit(limit)
-                .map(MongoStore::ball).into(new ArrayList<>());
-    }
-    @Override public List<Ball> gameBalls(String matchId, int game) {
-        return balls.find(and(eq("matchId", matchId), eq("game", game))).sort(ascending("seq"))
-                .map(MongoStore::ball).into(new ArrayList<>());
-    }
-    @Override public Ball lastBall(String matchId) {
-        return ball(balls.find(eq("matchId", matchId)).sort(descending("seq")).first());
-    }
-    @Override public Ball lastWicket(String matchId) {
-        return ball(balls.find(and(eq("matchId", matchId), ne("wicketType", null))).sort(descending("seq")).first());
+    @Override
+    public User userByEmail(String email) {
+        Document document = mongo.findOne(Query.query(Criteria.where("email").is(email)), Document.class, "users");
+        return document == null ? null : user(document);
     }
 
-    @Override public boolean addPrediction(Prediction p) {
-        return insert(predictions, new Document("userId", p.userId()).append("matchId", p.matchId())
-                .append("game", p.game()).append("innings", p.innings()).append("over", p.over())
-                .append("bucket", p.bucket()).append("createdAt", p.createdAt()).append("points", null));
+    @Override
+    public User userById(String id) {
+        Document document = mongo.findById(id, Document.class, "users");
+        return document == null ? null : user(document);
     }
-    @Override public void scoreOver(String matchId, int game, int innings, int over, String actual, long cutoff) {
-        var open = and(eq("matchId", matchId), eq("game", game), eq("innings", innings), eq("over", over), eq("points", null));
-        for (Document d : predictions.find(open).into(new ArrayList<>())) {
-            int points = d.getLong("createdAt") < cutoff ? MatchService.points(d.getString("bucket"), actual) : 0;
-            predictions.updateOne(eq("_id", d.get("_id")), set("points", points));
+
+    @Override
+    public void addBall(Ball ball) {
+        mongo.insert(ballDocument(ball), "balls");
+    }
+
+    @Override
+    public void setCommentary(String matchId, long seq, String text, String source) {
+        mongo.updateFirst(Query.query(Criteria.where("matchId").is(matchId).and("seq").is(seq)),
+                new Update().set("commentary", text).set("commentarySource", source), "balls");
+    }
+
+    @Override
+    public List<Ball> ballsSince(String matchId, long since, int limit) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId).and("seq").gt(since))
+                .with(Sort.by(Sort.Direction.ASC, "seq")).limit(limit);
+        return mongo.find(query, Document.class, "balls").stream().map(MongoStore::ball).toList();
+    }
+
+    @Override
+    public List<Ball> gameBalls(String matchId, int game) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId).and("game").is(game))
+                .with(Sort.by(Sort.Direction.ASC, "seq"));
+        return mongo.find(query, Document.class, "balls").stream().map(MongoStore::ball).toList();
+    }
+
+    @Override
+    public Ball lastBall(String matchId) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId))
+                .with(Sort.by(Sort.Direction.DESC, "seq")).limit(1);
+        return first(mongo.find(query, Document.class, "balls").stream().map(MongoStore::ball).toList());
+    }
+
+    @Override
+    public Ball lastWicket(String matchId) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId).and("wicketType").ne(null))
+                .with(Sort.by(Sort.Direction.DESC, "seq")).limit(1);
+        return first(mongo.find(query, Document.class, "balls").stream().map(MongoStore::ball).toList());
+    }
+
+    private static Document predictionDocument(Prediction prediction) {
+        return new Document("_id", prediction.userId() + "|" + prediction.matchId() + "|" + prediction.game()
+                + "|" + prediction.innings() + "|" + prediction.over())
+                .append("userId", prediction.userId()).append("matchId", prediction.matchId())
+                .append("game", prediction.game()).append("innings", prediction.innings())
+                .append("over", prediction.over()).append("bucket", prediction.bucket())
+                .append("createdAt", prediction.createdAt());
+    }
+
+    @Override
+    public boolean addPrediction(Prediction prediction) {
+        try {
+            mongo.insert(predictionDocument(prediction), "predictions");
+            return true;
+        } catch (DuplicateKeyException e) {
+            return false;
         }
     }
-    @Override public void voidAfter(String matchId, int game, int innings, int lastOver) {
-        predictions.updateMany(and(eq("matchId", matchId), eq("game", game), eq("innings", innings),
-                gt("over", lastOver), eq("points", null)), set("points", 0));
-    }
-    @Override public List<Standing> leaderboard(String matchId, int limit) {
-        var exact = new Document("$cond", List.of(new Document("$eq", List.of("$points", 10)), 1, 0));
-        return predictions.aggregate(List.of(
-                match(eq("matchId", matchId)),
-                group("$userId", sum("pts", "$points"), sum("correct", exact), sum("total", 1)),
-                lookup("users", "_id", "_id", "user"),
-                unwind("$user"),
-                sort(orderBy(descending("pts", "correct"), ascending("user.name"))),
-                limit(limit)))
-                .map(d -> new Standing(d.getString("_id"), d.get("user", Document.class).getString("name"),
-                        ((Number) d.get("pts")).intValue(), ((Number) d.get("correct")).intValue(),
-                        ((Number) d.get("total")).intValue()))
-                .into(new ArrayList<>());
+
+    @Override
+    public void scoreOver(String matchId, int game, int innings, int over, String actualBucket, long cutoff) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId).and("game").is(game)
+                .and("innings").is(innings).and("over").is(over).and("points").exists(false));
+        for (Document prediction : mongo.find(query, Document.class, "predictions")) {
+            int points = longValue(prediction, "createdAt") < cutoff
+                    ? MatchService.points(prediction.getString("bucket"), actualBucket) : 0;
+            Query single = Query.query(Criteria.where("_id").is(prediction.getString("_id")));
+            mongo.updateFirst(single, new Update().set("points", points), "predictions");
+        }
     }
 
-    @Override public void addChat(Chat c) {
-        chat.insertOne(new Document("_id", c.id()).append("matchId", c.matchId()).append("userId", c.userId())
-                .append("name", c.name()).append("text", c.text()).append("ts", c.ts()));
-    }
-    @Override public List<Chat> recentChat(String matchId, int limit) {
-        List<Chat> list = chat.find(eq("matchId", matchId)).sort(descending("ts")).limit(limit)
-                .map(d -> new Chat(d.getString("_id"), d.getString("matchId"), d.getString("userId"),
-                        d.getString("name"), d.getString("text"), d.getLong("ts")))
-                .into(new ArrayList<>());
-        Collections.reverse(list);
-        return list;
+    @Override
+    public void voidAfter(String matchId, int game, int innings, int lastOver) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId).and("game").is(game)
+                .and("innings").is(innings).and("over").gt(lastOver).and("points").exists(false));
+        mongo.updateMulti(query, new Update().set("points", 0), "predictions");
     }
 
-    @Override public void addSummary(String matchId, int game, int innings, String json) {
-        insert(summaries, new Document("matchId", matchId).append("game", game).append("innings", innings).append("body", json));
-    }
-    @Override public List<String> summaries(String matchId, int limit) {
-        return summaries.find(eq("matchId", matchId)).sort(descending("game", "innings")).limit(limit)
-                .map(d -> d.getString("body")).into(new ArrayList<>());
+    @Override
+    public List<Standing> leaderboard(String matchId, int limit) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId));
+        Map<String, int[]> totals = new HashMap<>();
+        for (Document prediction : mongo.find(query, Document.class, "predictions")) {
+            String userId = prediction.getString("userId");
+            int[] total = totals.computeIfAbsent(userId, key -> new int[3]);
+            int points = intValue(prediction, "points");
+            total[0] += points;
+            if (points == 10) total[1]++;
+            total[2]++;
+        }
+
+        List<Standing> standings = new ArrayList<>();
+        for (Map.Entry<String, int[]> entry : totals.entrySet()) {
+            User user = userById(entry.getKey());
+            if (user != null) {
+                int[] total = entry.getValue();
+                standings.add(new Standing(entry.getKey(), user.name(), total[0], total[1], total[2]));
+            }
+        }
+        standings.sort(Comparator.comparingInt((Standing standing) -> -standing.points()));
+        return standings.stream().limit(limit).toList();
     }
 
-    @Override public void addSubscription(String matchId, String endpoint) {
-        insert(subscriptions, new Document("_id", endpoint).append("matchId", matchId));
-    }
-    @Override public List<String> subscriptions(String matchId) {
-        return subscriptions.find(eq("matchId", matchId)).map(d -> d.getString("_id")).into(new ArrayList<>());
-    }
-    @Override public void removeSubscription(String endpoint) {
-        subscriptions.deleteOne(eq("_id", endpoint));
+    @Override
+    public void addChat(Chat chat) {
+        Document document = new Document("_id", chat.id())
+                .append("matchId", chat.matchId()).append("userId", chat.userId())
+                .append("name", chat.name()).append("text", chat.text()).append("ts", chat.ts());
+        mongo.insert(document, "chat");
     }
 
-    @Override public String getSetting(String key) {
-        Document d = settings.find(eq("_id", key)).first();
-        return d == null ? null : d.getString("value");
+    @Override
+    public List<Chat> recentChat(String matchId, int limit) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId))
+                .with(Sort.by(Sort.Direction.DESC, "ts")).limit(limit);
+        List<Document> rows = mongo.find(query, Document.class, "chat");
+        Collections.reverse(rows);
+        return rows.stream().map(row -> new Chat(row.getString("_id"), row.getString("matchId"),
+                row.getString("userId"), row.getString("name"), row.getString("text"), longValue(row, "ts"))).toList();
     }
-    @Override public void putSetting(String key, String value) {
-        insert(settings, new Document("_id", key).append("value", value)); // first writer wins
+
+    @Override
+    public void addSummary(String matchId, int game, int innings, String json) {
+        Query query = Query.query(Criteria.where("_id").is(matchId + "|" + game + "|" + innings));
+        Document summary = new Document("_id", matchId + "|" + game + "|" + innings)
+                .append("matchId", matchId).append("game", game).append("innings", innings).append("json", json);
+        mongo.upsert(query, new Update().set("matchId", summary.get("matchId")).set("game", game)
+                .set("innings", innings).set("json", json), "summaries");
+    }
+
+    @Override
+    public List<String> summaries(String matchId, int limit) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId))
+                .with(Sort.by(Sort.Direction.DESC, "game", "innings")).limit(limit);
+        return mongo.find(query, Document.class, "summaries").stream()
+                .map(document -> document.getString("json")).toList();
+    }
+
+    @Override
+    public void addSubscription(String matchId, String endpoint) {
+        Query query = Query.query(Criteria.where("_id").is(endpoint));
+        mongo.upsert(query, new Update().set("matchId", matchId), "pushSubscriptions");
+    }
+
+    @Override
+    public List<String> subscriptions(String matchId) {
+        Query query = Query.query(Criteria.where("matchId").is(matchId));
+        return mongo.find(query, Document.class, "pushSubscriptions").stream()
+                .map(document -> document.getString("_id")).toList();
+    }
+
+    @Override
+    public void removeSubscription(String endpoint) {
+        mongo.remove(Query.query(Criteria.where("_id").is(endpoint)), "pushSubscriptions");
+    }
+
+    @Override
+    public String getSetting(String key) {
+        Document setting = mongo.findById(key, Document.class, "settings");
+        return setting == null ? null : setting.getString("value");
+    }
+
+    @Override
+    public void putSetting(String key, String value) {
+        Query query = Query.query(Criteria.where("_id").is(key));
+        mongo.upsert(query, new Update().set("value", value), "settings");
     }
 }
