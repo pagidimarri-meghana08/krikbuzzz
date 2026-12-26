@@ -27,7 +27,7 @@ public interface Llm {
                             "messages", List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", user))));
                     if (p.model().contains("gpt-oss")) body.put("reasoning_effort", "low");
                     HttpRequest req = HttpRequest.newBuilder(URI.create(p.baseUrl() + "/chat/completions"))
-                            .timeout(Duration.ofMillis(timeoutMs))
+                            .timeout(Duration.ofMillis(timeoutMs*2L))
                             .header("Authorization", "Bearer " + p.apiKey()).header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
                     HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -41,7 +41,7 @@ public interface Llm {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt(); return null;
                 } catch (Exception e) {
-                    System.err.println("LLM call failed: " + e.getClass().getSimpleName());
+                    System.err.println("LLM " + p.model() + " call failed: " + e.getClass().getSimpleName());
                 }
             }
             return null;
