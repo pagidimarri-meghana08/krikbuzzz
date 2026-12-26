@@ -3,20 +3,20 @@
 A real-time cricket match centre: live ball-by-ball over WebSockets, over-by-over predictions, moderated fan
 chat, AI commentary and an "Ask the match" that shows the balls behind every answer.
 
-Java 21 · Spring Boot 3 · Postgres (H2 locally) · Redis (optional) · plain HTML/JS PWA
+Java 21 · Spring Boot 3 · MongoDB · Redis (optional) · plain HTML/JS PWA
 
 ## Run
 
     mvn spring-boot:run            # http://localhost:8080, needs nothing else
     mvn verify                     # unit and contract tests
-    docker compose up --build      # 2 instances + Redis + Postgres + load balancer
+    docker compose up --build      # 2 instances + Redis + MongoDB + load balancer
 
 It works without any API key (template commentary, rule-based Q&A, local moderation).
 Set the variables in `.env.example` to turn the models on. Spring does not read `.env` by itself: export them.
 
 ## Architecture
 
-    phone (PWA) ──REST──▶ Api ──▶ MatchService ──▶ Store (Postgres)
+    phone (PWA) ──REST──▶ Api ──▶ MatchService ──▶ Store (MongoDB)
          ▲                             │
          │                             ▼
          └──── WebSocket ◀── Hub ◀── Bus (direct, or Redis pub/sub)
@@ -49,10 +49,10 @@ Matches: `demo` (always live, one ball every 2 s) and `nets` (moves only when an
 
 ## Deploy (Render + Neon, free)
 
-1. Create a Postgres database on neon.tech, region Singapore. Note host, database, user and password.
+1. Create a free MongoDB Atlas cluster and copy its connection string.
 2. Push this folder to GitHub.
 3. On Render: New → Blueprint → pick the repository. Fill in the variables it asks for.
-   `JDBC_URL` must look like `jdbc:postgresql://HOST/DBNAME?sslmode=require`.
+   Set it as `MONGODB_URI`, with `/krikbuzz` before the `?`.
 4. A free Render service sleeps after 15 idle minutes. Point an uptime monitor at `/api/health` every 10 minutes.
 5. Verify the live link:
 

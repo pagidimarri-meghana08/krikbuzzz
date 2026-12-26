@@ -12,9 +12,9 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** The published contract, over real HTTP and WebSocket against H2. */
+/** The published contract, over real HTTP and WebSocket against a local MongoDB. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.datasource.url=jdbc:h2:mem:contract;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
+        "spring.data.mongodb.uri=mongodb://localhost:27017/kb_test_${random.int}",
         "SIMULATOR_ENABLED=false", "ADMIN_EMAIL=admin@test.io", "ADMIN_PASSWORD=admin-pass-123", "OVERS_PER_INNINGS=2"})
 class ApiContractTest {
     @LocalServerPort int port;

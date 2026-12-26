@@ -2,7 +2,7 @@ package com.krikbuzz.core;
 
 import java.util.List;
 
-/** Persistence port. JdbcStore implements it for Postgres/H2; tests use an in-memory one. */
+/** Persistence port. MongoStore implements it; tests use an in-memory one. */
 public interface Store {
     record User(String id, String email, String name, String passwordHash, String role) {}
     record Prediction(String userId, String matchId, int game, int innings, int over, String bucket, long createdAt) {}

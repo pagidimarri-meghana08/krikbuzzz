@@ -1,10 +1,9 @@
-# G1 demo: two app instances behind nginx, sharing Postgres and Redis.  docker compose up --build
+# G1 demo: two app instances behind nginx, sharing MongoDB and Redis.  docker compose up --build
 x-app: &app
   build: .
   environment:
-    JDBC_URL: jdbc:postgresql://db:5432/krikbuzz
-    DB_USER: krik
-    DB_PASSWORD: local-only-password
+    MONGODB_URI: mongodb://db:27017/krikbuzz
+    PORT: "8080"
     REDIS_URL: redis://redis:6379
     JWT_SECRET: local-compose-secret-change-me-0123456789
     ADMIN_EMAIL: admin@krikbuzz.local
@@ -12,21 +11,19 @@ x-app: &app
     LLM_API_KEY: ${LLM_API_KEY:-}
     LLM2_API_KEY: ${LLM2_API_KEY:-}
   depends_on:
-    db: { condition: service_healthy }
+    db: { condition: service_started }
     redis: { condition: service_started }
 
 services:
   db:
-    image: postgres:16-alpine
-    environment: { POSTGRES_DB: krikbuzz, POSTGRES_USER: krik, POSTGRES_PASSWORD: local-only-password }
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U krik -d krikbuzz"], interval: 3s, retries: 20 }
+    image: mongo:8
   redis:
     image: redis:7-alpine
   app1: *app
   app2:
     <<: *app
     depends_on:
-      app1: { condition: service_started }   # lets one instance create the schema first
+      app1: { condition: service_started }   # lets one instance create the indexes first
       redis: { condition: service_started }
   lb:
     image: nginx:alpine

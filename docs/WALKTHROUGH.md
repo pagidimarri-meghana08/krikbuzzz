@@ -8,7 +8,7 @@ Read the code next to this. Practise saying each answer in your own words.
 3. `core/MatchService.java`: `deliver`, `settle`, `predict`, `chat`.
 4. `core/Hub.java`: fan-out and replay.
 5. `core/AskEngine.java`, `NumberGuard.java`, `Commentator.java`, `Moderator.java`.
-6. `core/Auth.java`, then `app/Sockets.java`, `Api.java`, `Wiring.java`, `JdbcStore.java`, the `Redis*` classes.
+6. `core/Auth.java`, then `app/Sockets.java`, `Api.java`, `Wiring.java`, `MongoStore.java`, the `Redis*` classes.
 
 ## 1. How does a reconnecting fan get missed balls?
 - The page remembers `lastSeq` and reconnects to `/ws?matchId=demo&since=lastSeq`, with jittered backoff.

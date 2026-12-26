@@ -11,7 +11,7 @@ import java.util.function.BooleanSupplier;
 import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 /** Builds the core objects. Redis is used only when REDIS_URL is set (several instances). */
 @Configuration
@@ -28,7 +28,7 @@ public class Wiring {
         return redis == null ? Limiter.memory(max, windowMs, System::currentTimeMillis) : new RedisLimiter(redis, name, max, windowMs);
     }
 
-    @Bean Store store(JdbcTemplate jdbc) { return new JdbcStore(jdbc); }
+    @Bean Store store(MongoTemplate mongo) { return new MongoStore(mongo); }
 
     @Bean Llm llm(Environment env) {
         return Llm.http(List.of(
