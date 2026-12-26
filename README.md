@@ -5,14 +5,25 @@ chat, AI commentary and an "Ask the match" that shows the balls behind every ans
 
 Java 21 · Spring Boot 3 · MongoDB · Redis (optional) · plain HTML/JS PWA
 
-## Run
+## Run in IntelliJ IDEA
 
-    mvn spring-boot:run            # http://localhost:8080, needs nothing else
-    mvn verify                     # unit and contract tests
-    docker compose up --build      # 2 instances + Redis + MongoDB + load balancer
+Needs JDK 21 and MongoDB running on `localhost:27017` (MongoDB Compass is only a viewer). Maven is built into IntelliJ.
 
-It works without any API key (template commentary, rule-based Q&A, local moderation).
-Set the variables in `.env.example` to turn the models on. Spring does not read `.env` by itself: export them.
+1. **File → Open** and select the folder containing `pom.xml`. Trust the project and let Maven load.
+2. **File → Project Structure → Project → SDK**: choose 21.
+3. Open `src/main/java/com/krikbuzz/app/App.java` and click the green ▶ next to `main`.
+4. Wait for `Started App`, then open http://localhost:8082.
+
+Optional settings go in **Run → Edit Configurations → App → Environment variables**, separated by `;`:
+
+    LLM_API_KEY=your-key;JWT_SECRET=32-or-more-random-characters;ADMIN_EMAIL=you@example.com;ADMIN_PASSWORD=8-or-more-characters
+
+**Tests:** keep MongoDB running, right-click `src/test/java` and choose **Run 'All Tests'**.
+
+**Docker (optional):** `docker compose up --build` starts 2 instances, Redis, MongoDB and a load balancer.
+
+It works without an API key (template commentary, rule-based Q&A, local moderation).
+Never commit keys or passwords.
 
 ## Architecture
 
@@ -24,7 +35,7 @@ Set the variables in `.env.example` to turn the models on. Spring does not read 
               Simulator (leader) ──────┘     Commentator ──▶ LLM   (off the live path)
 
 - `core/` holds every rule in plain Java, with no framework, so it is unit tested directly.
-- `app/` is the Spring layer: controllers, WebSocket endpoint, SQL, Redis.
+- `app/` is the Spring layer: controllers, WebSocket endpoint, MongoDB store (`MongoStore.java`), Redis.
 
 ## API
 
@@ -47,14 +58,16 @@ Matches: `demo` (always live, one ball every 2 s) and `nets` (moves only when an
 - Errors are `{"error": "..."}`: 409 locked or duplicate, 422 moderated, 429 rate limited.
 - Teams and players are fictional.
 
-## Deploy (Render + Neon, free)
+## Deploy (Render + MongoDB Atlas)
 
-1. Create a free MongoDB Atlas cluster and copy its connection string.
-2. Push this folder to GitHub.
-3. On Render: New → Blueprint → pick the repository. Fill in the variables it asks for.
-   Set it as `MONGODB_URI`, with `/krikbuzz` before the `?`.
-4. A free Render service sleeps after 15 idle minutes. Point an uptime monitor at `/api/health` every 10 minutes.
-5. Verify the live link:
+1. Create a free Atlas cluster and database user. Under Network Access, allow `0.0.0.0/0` and use a strong password.
+2. Push this project to GitHub.
+3. On Render: **New → Web Service**, pick the repository, choose **Docker**.
+4. Add these environment variables:
+   - `MONGODB_URI`: the Atlas connection string, with `/krikbuzz` before the `?`
+   - `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `LLM_API_KEY`
+5. A free service sleeps after 15 idle minutes. Point an uptime monitor at `/api/health` every 5 minutes.
+6. Check the live link (needs Node.js):
 
        node scripts/contract.mjs https://YOUR-APP.onrender.com
        node scripts/load-test.mjs https://YOUR-APP.onrender.com 50 30
